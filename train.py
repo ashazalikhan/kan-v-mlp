@@ -22,7 +22,13 @@ def set_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-def build_model(model_name: str, dataset: str, activation: str) -> nn.Module:
+def build_model(
+    model_name: str,
+    dataset: str,
+    activation: str,
+    freeze_activation: bool = False,
+    activation_init: float | None = None,
+) -> nn.Module:
     if dataset == "mnist":
         mlp_sizes = [784, 64, 10]
         kan_sizes = [784, 64, 10]
@@ -35,11 +41,29 @@ def build_model(model_name: str, dataset: str, activation: str) -> nn.Module:
     if model_name == "mlp_relu":
         return MLP(mlp_sizes, activation_mode="relu")
     if model_name == "mlp_shared":
-        return MLP(mlp_sizes, activation_mode="shared", activation_name=activation)
+        return MLP(
+            mlp_sizes,
+            activation_mode="shared",
+            activation_name=activation,
+            freeze_activation=freeze_activation,
+            activation_init=activation_init,
+        )
     if model_name == "mlp_layer":
-        return MLP(mlp_sizes, activation_mode="layer", activation_name=activation)
+        return MLP(
+            mlp_sizes,
+            activation_mode="layer",
+            activation_name=activation,
+            freeze_activation=freeze_activation,
+            activation_init=activation_init,
+        )
     if model_name == "mlp_neuron":
-        return MLP(mlp_sizes, activation_mode="neuron", activation_name=activation)
+        return MLP(
+            mlp_sizes,
+            activation_mode="neuron",
+            activation_name=activation,
+            freeze_activation=freeze_activation,
+            activation_init=activation_init,
+        )
     raise ValueError(f"Unknown model: {model_name}")
 
 
@@ -70,6 +94,32 @@ def train_one_batch(model, x, y, criterion, optimizer, device, dataset: str):
     loss.backward()
     optimizer.step()
     return loss.item()
+
+
+def print_activation_knobs(model: nn.Module, model_name: str, activation: str) -> None:
+    if model_name not in ("mlp_shared", "mlp_layer", "mlp_neuron"):
+        return
+    param_attr = {"leakyrelu": "alpha", "swish": "beta", "mish": "gamma"}[activation]
+
+    def knob_tensor(act: nn.Module) -> torch.Tensor:
+        return getattr(act, param_attr).detach().cpu().reshape(-1)
+
+    if model.activation_mode == "shared":
+        v = knob_tensor(model.shared_act).item()
+        print(f"  activation_knob={v:.6f}")
+        return
+
+    tensors = [knob_tensor(act) for act in model.layer_acts]
+    if model.activation_mode == "neuron":
+        all_v = torch.cat(tensors)
+        print(
+            f"  activation_knob mean={all_v.mean().item():.6f} "
+            f"min={all_v.min().item():.6f} max={all_v.max().item():.6f}"
+        )
+        return
+
+    vals = [t.item() for t in tensors]
+    print(f"  activation_knobs={vals}")
 
 
 def append_csv(path: Path, row: dict) -> None:
@@ -107,6 +157,17 @@ def main():
         choices=["leakyrelu", "swish", "mish"],
         help="Learnable activation type (MLP learnable variants only)",
     )
+    parser.add_argument(
+        "--freeze-activation",
+        action="store_true",
+        help="Freeze learnable activation knob(s) at their initial value(s)",
+    )
+    parser.add_argument(
+        "--activation-init",
+        type=float,
+        default=None,
+        help="Initial value for learnable activation knob(s); default depends on activation type",
+    )
     parser.add_argument("--out", type=Path, default=Path("results.csv"))
     parser.add_argument(
         "--smoke",
@@ -121,7 +182,13 @@ def main():
     train_loader, val_loader, test_loader = get_loaders(
         args.dataset, batch_size=128, seed=args.seed
     )
-    model = build_model(args.model, args.dataset, args.activation).to(device)
+    model = build_model(
+        args.model,
+        args.dataset,
+        args.activation,
+        freeze_activation=args.freeze_activation,
+        activation_init=args.activation_init,
+    ).to(device)
     param_count = sum(p.numel() for p in model.parameters())
 
     if args.dataset == "mnist":
@@ -153,6 +220,7 @@ def main():
         val_loss = evaluate(model, val_loader, criterion, device)
         best_val = min(best_val, val_loss)
         print(f"epoch {epoch + 1}/{args.epochs}  val_loss={val_loss:.6f}")
+        print_activation_knobs(model, args.model, args.activation)
 
         if stop_training:
             break

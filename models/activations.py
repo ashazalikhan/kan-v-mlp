@@ -10,12 +10,19 @@ def _broadcast_param(param: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
 
 
 class CustomLeakyReLU(nn.Module):
-    def __init__(self, num_neurons: int | None = None):
+    def __init__(
+        self,
+        num_neurons: int | None = None,
+        alpha_init: float = 0.01,
+        freeze: bool = False,
+    ):
         super().__init__()
         if num_neurons is None:
-            self.alpha = nn.Parameter(torch.tensor(0.01))
+            self.alpha = nn.Parameter(torch.tensor(alpha_init))
         else:
-            self.alpha = nn.Parameter(torch.full((num_neurons,), 0.01))
+            self.alpha = nn.Parameter(torch.full((num_neurons,), alpha_init))
+        if freeze:
+            self.alpha.requires_grad_(False)
 
     def forward(self, x):
         alpha = _broadcast_param(self.alpha, x)
@@ -23,12 +30,19 @@ class CustomLeakyReLU(nn.Module):
 
 
 class CustomSwish(nn.Module):
-    def __init__(self, num_neurons: int | None = None):
+    def __init__(
+        self,
+        num_neurons: int | None = None,
+        beta_init: float = 1.0,
+        freeze: bool = False,
+    ):
         super().__init__()
         if num_neurons is None:
-            self.beta = nn.Parameter(torch.tensor(1.0))
+            self.beta = nn.Parameter(torch.tensor(beta_init))
         else:
-            self.beta = nn.Parameter(torch.ones(num_neurons))
+            self.beta = nn.Parameter(torch.full((num_neurons,), beta_init))
+        if freeze:
+            self.beta.requires_grad_(False)
 
     def forward(self, x):
         beta = _broadcast_param(self.beta, x)
@@ -36,12 +50,19 @@ class CustomSwish(nn.Module):
 
 
 class CustomMish(nn.Module):
-    def __init__(self, num_neurons: int | None = None):
+    def __init__(
+        self,
+        num_neurons: int | None = None,
+        gamma_init: float = 1.0,
+        freeze: bool = False,
+    ):
         super().__init__()
         if num_neurons is None:
-            self.gamma = nn.Parameter(torch.tensor(1.0))
+            self.gamma = nn.Parameter(torch.tensor(gamma_init))
         else:
-            self.gamma = nn.Parameter(torch.ones(num_neurons))
+            self.gamma = nn.Parameter(torch.full((num_neurons,), gamma_init))
+        if freeze:
+            self.gamma.requires_grad_(False)
 
     def forward(self, x):
         gamma = _broadcast_param(self.gamma, x)
@@ -55,6 +76,19 @@ ACTIVATION_CLASSES = {
 }
 
 
-def make_activation(name: str, num_neurons: int | None = None) -> nn.Module:
-    cls = ACTIVATION_CLASSES[name.lower()]
-    return cls(num_neurons=num_neurons)
+def make_activation(
+    name: str,
+    num_neurons: int | None = None,
+    freeze: bool = False,
+    activation_init: float | None = None,
+) -> nn.Module:
+    key = name.lower()
+    cls = ACTIVATION_CLASSES[key]
+    if key == "leakyrelu":
+        alpha_init = activation_init if activation_init is not None else 0.01
+        return cls(num_neurons=num_neurons, alpha_init=alpha_init, freeze=freeze)
+    if key == "swish":
+        beta_init = activation_init if activation_init is not None else 1.0
+        return cls(num_neurons=num_neurons, beta_init=beta_init, freeze=freeze)
+    gamma_init = activation_init if activation_init is not None else 1.0
+    return cls(num_neurons=num_neurons, gamma_init=gamma_init, freeze=freeze)
